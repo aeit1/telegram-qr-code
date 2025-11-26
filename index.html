@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pemindai QR Code TMA</title>
+    <!-- Memuat Telegram WebApp Script -->
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <!-- Memuat library jsqr untuk pemindaian QR Code -->
+    <script src="https://cdn.jsdelivr.net/npm/jsqr@1.0.0/dist/jsQR.min.js"></script>
+    <style>
+        /* Menggunakan font Inter dan memastikan tampilan responsif */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+        
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f7f9fc;
+            color: #1f2937;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+            margin: 0;
+            padding: 20px;
+            min-height: 100vh;
+        }
+
+        .container {
+            width: 100%;
+            max-width: 400px;
+            padding: 20px;
+            background: #ffffff;
+            border-radius: 16px;
+            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.05);
+            text-align: center;
+        }
+
+        h1 {
+            font-size: 1.5rem;
+            margin-bottom: 20px;
+            color: #0d9488;
+        }
+
+        #video-container {
+            position: relative;
+            width: 100%;
+            padding-top: 100%; /* Membuat kotak aspek rasio 1:1 */
+            overflow: hidden;
+            margin-bottom: 20px;
+            border-radius: 12px;
+            background-color: #000;
+        }
+
+        video, canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover; /* Memastikan video mengisi kotak */
+            transform: scaleX(-1); /* Membalikkan video untuk tampilan seperti cermin (opsional, tergantung kamera) */
+        }
+
+        #output {
+            padding: 10px;
+            background-color: #e0f2f1;
+            border: 1px solid #0d9488;
+            border-radius: 8px;
+            min-height: 50px;
+            word-break: break-all;
+            text-align: left;
+        }
+
+        .status {
+            color: #ef4444;
+            font-weight: 600;
+        }
+
+        .highlight {
+            border: 4px solid #f97316; /* Garis sorotan oranye */
+            box-shadow: 0 0 10px rgba(249, 115, 22, 0.8);
+        }
+
+        /* Styling untuk Telegram Mini App */
+        body.telegram-theme {
+            background-color: var(--tg-theme-bg-color, #f7f9fc);
+            color: var(--tg-theme-text-color, #1f2937);
+        }
+        
+        .container.telegram-theme {
+            background: var(--tg-theme-secondary-bg-color, #ffffff);
+            box-shadow: none; /* Lebih baik terlihat native tanpa shadow */
+        }
+        
+        h1.telegram-theme {
+            color: var(--tg-theme-link-color, #0d9488);
+        }
+
+    </style>
+</head>
+<body class="telegram-theme">
+    <div class="container telegram-theme">
+        <h1 class="telegram-theme">Pemindai QR Code Mini App</h1>
+        <p id="info">Memuat kamera...</p>
+        
+        <!-- Kontainer untuk Video Stream dan Canvas -->
+        <div id="video-container">
+            <video id="video" playsinline></video>
+            <!-- Canvas digunakan untuk memproses frame video -->
+            <canvas id="canvas" hidden></canvas>
+        </div>
+
+        <p>
+            Hasil Pindai:
+        </p>
+        <div id="output">
+            <span class="status">Arahkan kamera ke QR Code.</span>
+        </div>
+    </div>
+
+    <script>
+        // *** GANTI DENGAN URL WEB APP GOOGLE SCRIPT ANDA SETELAH DEPLOYMENT ***
+        const GOOGLE_SCRIPT_URL = "URL_WEB_APP_GOOGLE_SCRIPT_ANDA";
+        // *******************************************************************
+
+        // Inisialisasi Telegram WebApp
+        if (window.Telegram && window.Telegram.WebApp) {
+            Telegram.WebApp.ready();
+            // Atur warna tema sesuai Telegram
+            document.body.classList.add('telegram-theme');
+            document.querySelector('.container').classList.add('telegram-theme');
+            document.querySelector('h1').classList.add('telegram-theme');
+        } else {
+            document.getElementById('info').innerText = 'Tidak berjalan di Telegram Mini App, beberapa fitur mungkin tidak berfungsi.';
+        }
+        
+        const video = document.getElementById('video');
+        const canvasElement = document.getElementById('canvas');
+        const canvas = canvasElement.getContext('2d');
+        const outputDiv = document.getElementById('output');
+        const videoContainer = document.getElementById('video-container');
+
+        let scanning = false;
+
+        function drawLine(begin, end, color) {
+            canvas.beginPath();
+            canvas.moveTo(begin.x, begin.y);
+            canvas.lineTo(end.x, end.y);
+            canvas.lineWidth = 4;
+            canvas.strokeStyle = color;
+            canvas.stroke();
+        }
+
+        // Fungsi untuk mengirim data ke Google Script
+        async function sendDataToGoogleScript(qrData) {
+            outputDiv.innerHTML = '<span style="color: #f97316; font-weight: bold;">Mengirim data ke Google Sheets...</span>';
+            
+            // Mendapatkan informasi user dari Telegram WebApp (jika tersedia)
+            const user = Telegram.WebApp.initDataUnsafe.user;
+            
+            const payload = {
+                qrCode: qrData,
+                user: user ? {
+                    id: user.id,
+                    username: user.username,
+                    first_name: user.first_name
+                } : null,
+                // Anda bisa menambahkan data lain di sini
+            };
+
+            try {
+                const response = await fetch(GOOGLE_SCRIPT_URL, {
+                    method: 'POST',
+                    mode: 'cors', // Penting untuk komunikasi antar-domain
+                    cache: 'no-cache',
+                    headers: {
+                        'Content-Type': 'text/plain;charset=utf-8', // Google Script membutuhkan text/plain
+                    },
+                    body: JSON.stringify(payload)
+                });
+
+                const result = await response.json();
+
+                if (result.success) {
+                    outputDiv.innerHTML = '<span style="color: #10b981; font-weight: bold;">✅ Berhasil:</span> Data tersimpan di Google Sheet.';
+                } else {
+                    outputDiv.innerHTML = '<span class="status">❌ Gagal menyimpan data:</span> ' + result.message;
+                }
+            } catch (error) {
+                outputDiv.innerHTML = '<span class="status">❌ Error Koneksi:</span> Gagal terhubung ke server Google Script.';
+                console.error("Error connecting to Google Script:", error);
+            }
+        }
+
+        // Fungsi untuk memulai kamera
+        function startCamera() {
+            // Meminta izin untuk menggunakan kamera belakang (environment)
+            navigator.mediaDevices.getUserMedia({ 
+                video: { 
+                    facingMode: "environment" 
+                } 
+            }).then(function(stream) {
+                video.srcObject = stream;
+                video.setAttribute("playsinline", true); // Diperlukan untuk iOS
+                video.play();
+                scanning = true;
+                requestAnimationFrame(tick);
+                document.getElementById('info').innerText = 'Kamera aktif. Memindai...';
+            }).catch(function(err) {
+                console.error("Gagal mengakses kamera:", err);
+                document.getElementById('info').innerHTML = 
+                    'Gagal mengakses kamera. Pastikan Anda memberikan izin dan menggunakan perangkat dengan kamera. <span class="status">Error: ' + err.name + '</span>';
+            });
+        }
+        
+        // Menghentikan stream kamera secara bersih
+        function stopCameraStream() {
+            if (video.srcObject) {
+                video.srcObject.getTracks().forEach(track => track.stop());
+            }
+        }
+
+        // Loop pemindaian utama
+        function tick() {
+            if (video.readyState === video.HAVE_ENOUGH_DATA) {
+                // Pastikan canvas berukuran sama dengan video
+                canvasElement.height = video.videoHeight;
+                canvasElement.width = video.videoWidth;
+                
+                // Menggambar frame video ke canvas
+                canvas.drawImage(video, 0, 0, canvasElement.width, canvasElement.height);
+                
+                // Mendapatkan data gambar dari canvas
+                const imageData = canvas.getImageData(0, 0, canvasElement.width, canvasElement.height);
+                
+                // Memanggil jsQR untuk mendeteksi QR code
+                const code = jsQR(imageData.data, imageData.width, imageData.height, {
+                    inversionAttempts: "dontInvert",
+                });
+
+                if (code) {
+                    // QR Code DITEMUKAN!
+                    scanning = false;
+                    video.pause();
+                    videoContainer.classList.add('highlight'); // Sorot area pemindaian
+                    
+                    outputDiv.innerHTML = '<span style="color: #10b981; font-weight: bold;">Kode Ditemukan:</span> ' + code.data;
+                    document.getElementById('info').innerText = 'Pemindaian Selesai. Mengirim data...';
+                    
+                    // Mengirim hasil ke Google Script
+                    sendDataToGoogleScript(code.data);
+
+                    // Hentikan stream kamera
+                    stopCameraStream();
+
+                    // Mini App TIDAK akan menutup otomatis agar pengguna bisa melihat hasil pengiriman data.
+                    // Jika Anda ingin menutupnya, tambahkan: Telegram.WebApp.close(); setelah delay.
+
+                    return; // Menghentikan loop tick
+                }
+            }
+
+            if (scanning) {
+                requestAnimationFrame(tick);
+            }
+        }
+
+        // Mulai kamera saat halaman dimuat
+        window.addEventListener('load', startCamera);
+
+        // Hentikan kamera saat Mini App akan ditutup
+        if (window.Telegram && window.Telegram.WebApp) {
+             Telegram.WebApp.onEvent('mainButtonClicked', stopCameraStream);
+             Telegram.WebApp.onEvent('viewportChanged', stopCameraStream);
+        }
+
+    </script>
+</body>
+</html>
